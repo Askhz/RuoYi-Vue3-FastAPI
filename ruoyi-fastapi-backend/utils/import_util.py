@@ -6,7 +6,7 @@ import sys
 from functools import lru_cache
 from sqlalchemy import inspect as sa_inspect
 from typing import Any, List
-from config.database import Base
+from config.database_abstraction_layer import Base
 
 
 class ImportUtil:

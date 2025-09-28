@@ -10,7 +10,7 @@ from sqlalchemy.engine.row import Row
 from sqlalchemy.orm.collections import InstrumentedList
 from sqlalchemy.sql.expression import TextClause, null
 from typing import Any, Dict, List, Literal, Union
-from config.database import Base
+from config.database_abstraction_layer import Base
 from config.env import CachePathConfig
 
 

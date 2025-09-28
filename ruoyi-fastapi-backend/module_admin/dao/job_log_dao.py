@@ -43,7 +43,8 @@ class JobLogDao:
         return job_log_list
 
     @classmethod
-    def add_job_log_dao(cls, db: Session, job_log: JobLogModel):
+    @classmethod
+    async def add_job_log_dao(cls, db: AsyncSession, job_log: JobLogModel):
         """
         新增定时任务日志数据库操作
 
@@ -53,7 +54,7 @@ class JobLogDao:
         """
         db_job_log = SysJobLog(**job_log.model_dump())
         db.add(db_job_log)
-        db.flush()
+        await db.flush()
 
         return db_job_log
 

@@ -5,7 +5,27 @@ from logging.config import fileConfig
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-from config.database import Base, ASYNC_SQLALCHEMY_DATABASE_URL
+from config.database_abstraction_layer import Base
+from config.env import DataBaseConfig
+from urllib.parse import quote_plus
+
+# 动态获取数据库URL
+def get_async_database_url():
+    """获取异步数据库连接URL"""
+    if DataBaseConfig.db_type == 'postgresql':
+        return (
+            f'postgresql+asyncpg://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
+            f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
+        )
+    elif DataBaseConfig.db_type == 'sqlite':
+        return f'sqlite+aiosqlite:///{DataBaseConfig.effective_db_path}'
+    else:  # 默认为 MySQL
+        return (
+            f'mysql+asyncmy://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
+            f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
+        )
+
+ASYNC_SQLALCHEMY_DATABASE_URL = get_async_database_url()
 from utils.import_util import ImportUtil
 
 

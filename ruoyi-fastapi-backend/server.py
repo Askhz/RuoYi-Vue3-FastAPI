@@ -35,14 +35,36 @@ async def lifespan(app: FastAPI):
     logger.info(f'⏰️ {AppConfig.app_name}开始启动')
     worship()
     await init_create_table()
-    app.state.redis = await RedisUtil.create_redis_pool()
-    await RedisUtil.init_sys_dict(app.state.redis)
-    await RedisUtil.init_sys_config(app.state.redis)
-    await SchedulerUtil.init_system_scheduler()
+    
+    # 初始化Redis连接，如果失败则继续运行但不使用Redis
+    try:
+        app.state.redis = await RedisUtil.create_redis_pool()
+        await RedisUtil.init_sys_dict(app.state.redis)
+        await RedisUtil.init_sys_config(app.state.redis)
+    except Exception as e:
+        logger.warning(f'⚠️️ Redis连接失败，系统将在无Redis模式下运行: {e}')
+        app.state.redis = None
+    
+    # 初始化定时任务
+    try:
+        await SchedulerUtil.init_system_scheduler()
+    except Exception as e:
+        logger.warning(f'⚠️️ 定时任务初始化失败: {e}')
+    
     logger.info(f'🚀 {AppConfig.app_name}启动成功')
     yield
-    await RedisUtil.close_redis_pool(app)
-    await SchedulerUtil.close_system_scheduler()
+    
+    # 关闭连接
+    if app.state.redis:
+        try:
+            await RedisUtil.close_redis_pool(app)
+        except Exception as e:
+            logger.warning(f'⚠️️ 关闭Redis连接失败: {e}')
+    
+    try:
+        await SchedulerUtil.close_system_scheduler()
+    except Exception as e:
+        logger.warning(f'⚠️️ 关闭定时任务失败: {e}')
 
 
 # 初始化FastAPI对象

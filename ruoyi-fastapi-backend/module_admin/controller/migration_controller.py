@@ -12,7 +12,7 @@ router = APIRouter(prefix="/migration", tags=["数据迁移"])
 class MigrationRequest(BaseModel):
     """数据迁移请求模型"""
     sql_file: Optional[str] = Field(None, description="SQL文件路径")
-    source_type: Optional[str] = Field(None, description="源数据库类型", regex="^(mysql|postgresql|sqlite)$")
+    source_type: Optional[str] = Field(None, description="源数据库类型", pattern="^(mysql|postgresql|sqlite)$")
     source_host: Optional[str] = Field(None, description="源数据库主机地址")
     source_port: Optional[int] = Field(None, description="源数据库端口")
     source_username: Optional[str] = Field(None, description="源数据库用户名")

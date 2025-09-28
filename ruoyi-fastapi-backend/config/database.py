@@ -22,7 +22,7 @@ def get_database_url():
             f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
         )
     elif DataBaseConfig.db_type == 'sqlite':
-        return f'sqlite+aiosqlite:///{DataBaseConfig.db_path}'
+        return f'sqlite+aiosqlite:///{DataBaseConfig.effective_db_path}'
     else:  # 默认为 MySQL
         return (
             f'mysql+asyncmy://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
@@ -49,6 +49,8 @@ class DatabaseConnectionManager:
             return
             
         try:
+            print(f"DEBUG: 开始初始化数据库连接管理器，数据库类型：{DataBaseConfig.db_type}")
+            
             # 如果是SQLite数据库，先初始化数据库文件
             if DataBaseConfig.db_type == 'sqlite':
                 logger.info("检测到SQLite数据库，开始初始化数据库文件...")
@@ -58,13 +60,16 @@ class DatabaseConnectionManager:
             
             # 根据数据库类型创建引擎配置
             engine_kwargs = self._get_engine_config()
+            print(f"DEBUG: engine_kwargs = {engine_kwargs}")
             
             # 创建异步引擎
             database_url = get_database_url()
+            print(f"DEBUG: database_url = {database_url}")
             self._engine = create_async_engine(
                 database_url,
                 **engine_kwargs
             )
+            print(f"DEBUG: engine创建完成，self._engine = {self._engine}")
             
             # 创建会话工厂
             self._session_factory = async_sessionmaker(
@@ -73,6 +78,7 @@ class DatabaseConnectionManager:
                 bind=self._engine,
                 expire_on_commit=False
             )
+            print(f"DEBUG: session_factory创建完成，self._session_factory = {self._session_factory}")
             
             # 启动连接健康检查任务
             asyncio.create_task(self._connection_health_check())
@@ -95,10 +101,7 @@ class DatabaseConnectionManager:
             # SQLite 特定配置
             sqlite_config = {
                 'poolclass': None,  # SQLite 使用 NullPool
-                'connect_args': {
-                    'check_same_thread': False,  # 允许多线程访问
-                    'timeout': DataBaseConfig.db_pool_timeout,
-                }
+                'connect_args': DataBaseConfig.sqlite_connection_args
             }
             return {**base_config, **sqlite_config}
         else:
@@ -221,9 +224,14 @@ AsyncSessionLocal = None
 async def init_database():
     """初始化数据库连接"""
     global async_engine, AsyncSessionLocal
+    print(f"DEBUG: db_manager._is_initialized = {db_manager._is_initialized}")
+    print(f"DEBUG: db_manager._engine = {db_manager._engine}")
     await db_manager.initialize()
-    async_engine = await db_manager.get_engine()
+    async_engine = db_manager._engine
     AsyncSessionLocal = db_manager._session_factory
+    # 添加调试信息
+    print(f"DEBUG: async_engine = {async_engine}")
+    print(f"DEBUG: AsyncSessionLocal = {AsyncSessionLocal}")
 
 # 获取数据库会话的便捷函数
 @asynccontextmanager

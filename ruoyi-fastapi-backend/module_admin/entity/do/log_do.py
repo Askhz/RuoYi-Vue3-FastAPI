@@ -1,6 +1,6 @@
 from datetime import datetime
 from sqlalchemy import BigInteger, CHAR, Column, DateTime, Index, Integer, String
-from config.database import Base
+from config.database_abstraction_layer import Base
 
 
 class SysLogininfor(Base):
