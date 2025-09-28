@@ -207,9 +207,13 @@ class GenConstant:
         ['character varying', 'varchar', 'character', 'char']
         if DataBaseConfig.db_type == 'postgresql'
         else ['char', 'varchar', 'nvarchar', 'varchar2']
+        if DataBaseConfig.db_type == 'mysql'
+        else ['char', 'varchar', 'nvarchar', 'text']
     )
     COLUMNTYPE_TEXT = (
         ['text', 'citext'] if DataBaseConfig.db_type == 'postgresql' else ['tinytext', 'text', 'mediumtext', 'longtext']
+        if DataBaseConfig.db_type == 'mysql'
+        else ['text']
     )
     COLUMNTYPE_TIME = (
         [
@@ -224,6 +228,8 @@ class GenConstant:
         ]
         if DataBaseConfig.db_type == 'postgresql'
         else ['datetime', 'time', 'date', 'timestamp']
+        if DataBaseConfig.db_type == 'mysql'
+        else ['date', 'time', 'datetime', 'timestamp']
     )
     COLUMNTYPE_GEOMETRY = (
         ['point', 'line', 'lseg', 'box', 'path', 'polygon', 'circle']
@@ -238,6 +244,8 @@ class GenConstant:
             'multipolygon',
             'geometrycollection',
         ]
+        if DataBaseConfig.db_type == 'mysql'
+        else []
     )
     COLUMNTYPE_NUMBER = [
         'tinyint',
@@ -376,6 +384,41 @@ class GenConstant:
             'MULTIPOLYGON': 'Geometry',
             'GEOMETRYCOLLECTION': 'Geometry',
         }
+        if DataBaseConfig.db_type == 'mysql'
+        else {
+            # SQLite 数据库类型映射
+            # 数值类型
+            'INTEGER': 'Integer',
+            'INT': 'Integer',
+            'TINYINT': 'SmallInteger',
+            'SMALLINT': 'SmallInteger',
+            'MEDIUMINT': 'Integer',
+            'BIGINT': 'BigInteger',
+            'REAL': 'Float',
+            'FLOAT': 'Float',
+            'DOUBLE': 'Float',
+            'DECIMAL': 'Numeric',
+            'NUMERIC': 'Numeric',
+            'BOOLEAN': 'Boolean',
+            # 日期和时间类型
+            'DATE': 'Date',
+            'TIME': 'Time',
+            'DATETIME': 'DateTime',
+            'TIMESTAMP': 'DateTime',
+            # 字符串类型
+            'TEXT': 'Text',
+            'CHAR': 'String',
+            'VARCHAR': 'String',
+            'NVARCHAR': 'String',
+            'CLOB': 'Text',
+            # 二进制类型
+            'BLOB': 'LargeBinary',
+            # JSON 类型
+            'JSON': 'JSON',
+            # 其他类型
+            'NULL': 'String',
+            'ANY': 'String',
+        }
     )
     DB_TO_PYTHON_TYPE_MAPPING = (
         {
@@ -479,5 +522,40 @@ class GenConstant:
             'MULTILINESTRING': 'bytes',
             'MULTIPOLYGON': 'bytes',
             'GEOMETRYCOLLECTION': 'bytes',
+        }
+        if DataBaseConfig.db_type == 'mysql'
+        else {
+            # SQLite 数据库类型到Python类型映射
+            # 数值类型
+            'INTEGER': 'int',
+            'INT': 'int',
+            'TINYINT': 'int',
+            'SMALLINT': 'int',
+            'MEDIUMINT': 'int',
+            'BIGINT': 'int',
+            'REAL': 'float',
+            'FLOAT': 'float',
+            'DOUBLE': 'float',
+            'DECIMAL': 'Decimal',
+            'NUMERIC': 'Decimal',
+            'BOOLEAN': 'bool',
+            # 日期和时间类型
+            'DATE': 'date',
+            'TIME': 'time',
+            'DATETIME': 'datetime',
+            'TIMESTAMP': 'datetime',
+            # 字符串类型
+            'TEXT': 'str',
+            'CHAR': 'str',
+            'VARCHAR': 'str',
+            'NVARCHAR': 'str',
+            'CLOB': 'str',
+            # 二进制类型
+            'BLOB': 'bytes',
+            # JSON 类型
+            'JSON': 'dict',
+            # 其他类型
+            'NULL': 'str',
+            'ANY': 'str',
         }
     )
