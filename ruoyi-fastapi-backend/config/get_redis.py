@@ -1,6 +1,6 @@
 from redis import asyncio as aioredis
 from redis.exceptions import AuthenticationError, TimeoutError, RedisError
-from config.database import AsyncSessionLocal
+from config.get_db import get_async_session_local
 from config.env import RedisConfig
 from module_admin.service.config_service import ConfigService
 from module_admin.service.dict_service import DictDataService
@@ -62,8 +62,16 @@ class RedisUtil:
         :param redis: redis对象
         :return:
         """
-        async with AsyncSessionLocal() as session:
-            await DictDataService.init_cache_sys_dict_services(session, redis)
+        if redis is None:
+            logger.warning('⚠️️ Redis未连接，跳过字典表缓存')
+            return
+            
+        try:
+            AsyncSessionLocal = get_async_session_local()
+            async with AsyncSessionLocal() as session:
+                await DictDataService.init_cache_sys_dict_services(session, redis)
+        except Exception as e:
+            logger.warning(f'⚠️️ 字典表缓存失败: {e}')
 
     @classmethod
     async def init_sys_config(cls, redis):
@@ -73,5 +81,13 @@ class RedisUtil:
         :param redis: redis对象
         :return:
         """
-        async with AsyncSessionLocal() as session:
-            await ConfigService.init_cache_sys_config_services(session, redis)
+        if redis is None:
+            logger.warning('⚠️️ Redis未连接，跳过参数配置表缓存')
+            return
+            
+        try:
+            AsyncSessionLocal = get_async_session_local()
+            async with AsyncSessionLocal() as session:
+                await ConfigService.init_cache_sys_config_services(session, redis)
+        except Exception as e:
+            logger.warning(f'⚠️️ 参数配置表缓存失败: {e}')

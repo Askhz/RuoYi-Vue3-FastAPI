@@ -31,7 +31,7 @@ class JobLogService:
         return job_log_list_result
 
     @classmethod
-    def add_job_log_services(cls, query_db: Session, page_object: JobLogModel):
+    async def add_job_log_services(cls, query_db: AsyncSession, page_object: JobLogModel):
         """
         新增定时任务日志信息service
 
@@ -40,11 +40,11 @@ class JobLogService:
         :return: 新增定时任务日志校验结果
         """
         try:
-            JobLogDao.add_job_log_dao(query_db, page_object)
-            query_db.commit()
+            await JobLogDao.add_job_log_dao(query_db, page_object)
+            await query_db.commit()
             result = dict(is_success=True, message='新增成功')
         except Exception as e:
-            query_db.rollback()
+            await query_db.rollback()
             result = dict(is_success=False, message=str(e))
 
         return CrudResponseModel(**result)

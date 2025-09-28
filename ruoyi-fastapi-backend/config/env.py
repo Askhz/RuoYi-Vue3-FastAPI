@@ -53,6 +53,14 @@ class DataBaseSettings(BaseSettings):
     db_pool_size: int = 50
     db_pool_recycle: int = 3600
     db_pool_timeout: int = 30
+    # SQLite 特定配置
+    sqlite_timeout: int = 30
+    sqlite_check_same_thread: bool = False
+    sqlite_journal_mode: str = 'WAL'
+    sqlite_synchronous: str = 'NORMAL'
+    sqlite_cache_size: int = -64000  # 64MB
+    sqlite_temp_store: str = 'MEMORY'
+    sqlite_mmap_size: int = 268435456  # 256MB
 
     @computed_field
     @property
@@ -60,6 +68,52 @@ class DataBaseSettings(BaseSettings):
         if self.db_type == 'postgresql':
             return 'postgres'
         return self.db_type
+
+    @computed_field
+    @property
+    def is_sqlite(self) -> bool:
+        """检查是否为SQLite数据库"""
+        return self.db_type == 'sqlite'
+
+    @computed_field
+    @property
+    def effective_db_path(self) -> str:
+        """获取有效的数据库路径，确保路径存在"""
+        if self.db_type == 'sqlite':
+            import os
+            # 确保目录存在
+            db_dir = os.path.dirname(os.path.abspath(self.db_path))
+            if not os.path.exists(db_dir):
+                os.makedirs(db_dir, exist_ok=True)
+            return os.path.abspath(self.db_path)
+        return self.db_path
+
+    @computed_field
+    @property
+    def sqlite_connection_args(self) -> dict:
+        """获取SQLite连接参数"""
+        if self.db_type != 'sqlite':
+            return {}
+        
+        return {
+            'timeout': self.sqlite_timeout,
+            'check_same_thread': self.sqlite_check_same_thread,
+        }
+    
+    @computed_field
+    @property
+    def sqlite_pragma_commands(self) -> list:
+        """获取SQLite PRAGMA命令"""
+        if self.db_type != 'sqlite':
+            return []
+        
+        return [
+            f'PRAGMA journal_mode = {self.sqlite_journal_mode};',
+            f'PRAGMA synchronous = {self.sqlite_synchronous};',
+            f'PRAGMA cache_size = {self.sqlite_cache_size};',
+            f'PRAGMA temp_store = {self.sqlite_temp_store};',
+            f'PRAGMA mmap_size = {self.sqlite_mmap_size};',
+        ]
 
 
 class RedisSettings(BaseSettings):
@@ -219,21 +273,32 @@ class GetConfig:
         elif 'uvicorn' in sys.argv[0]:
             # 使用uvicorn启动时，命令行参数需要按照uvicorn的文档进行配置，无法自定义参数
             pass
+        elif 'pytest' in sys.argv[0] or any('pytest' in arg for arg in sys.argv):
+            # 在pytest环境中运行时，跳过参数解析，使用默认环境
+            os.environ['APP_ENV'] = 'sqlite'
         else:
-            # 使用argparse定义命令行参数
-            parser = argparse.ArgumentParser(description='命令行参数')
-            parser.add_argument('--env', type=str, default='', help='运行环境')
-            # 解析命令行参数
-            args = parser.parse_args()
-            # 设置环境变量，如果未设置命令行参数，默认APP_ENV为dev
-            os.environ['APP_ENV'] = args.env if args.env else 'dev'
+            try:
+                # 使用argparse定义命令行参数
+                parser = argparse.ArgumentParser(description='命令行参数')
+                parser.add_argument('--env', type=str, default='', help='运行环境')
+                # 解析命令行参数
+                args = parser.parse_args()
+                # 设置环境变量，如果未设置命令行参数，默认APP_ENV为sqlite
+                os.environ['APP_ENV'] = args.env if args.env else 'sqlite'
+            except SystemExit:
+                # 如果参数解析失败（如在测试环境中），使用默认环境
+                os.environ['APP_ENV'] = 'sqlite'
         # 读取运行环境
         run_env = os.environ.get('APP_ENV', '')
-        # 运行环境未指定时默认加载.env.dev
-        env_file = '.env.dev'
+        # 运行环境未指定时默认加载.env.sqlite_config
+        env_file = '.env.sqlite_config'
         # 运行环境不为空时按命令行参数加载对应.env文件
         if run_env != '':
-            env_file = f'.env.{run_env}'
+            # 特殊处理sqlite环境，避免与SQLite数据库文件冲突
+            if run_env == 'sqlite':
+                env_file = '.env.sqlite_config'
+            else:
+                env_file = f'.env.{run_env}'
         # 加载配置
         load_dotenv(env_file)
 

@@ -9,7 +9,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 from config.env import DataBaseConfig
-from config.database import get_database_url
+from config.database_abstraction_layer import db_abstraction_layer
 
 logger = logging.getLogger(__name__)
 
@@ -816,7 +816,7 @@ class DataMigrationManager:
     def _basic_sql_conversion(self, sql_statement: str) -> str:
         """基本的SQL转换逻辑"""
         # 转换为小写进行分析
-        lower_statement = sql_statement.lower()
+        lower_statement = sql_statement.lower().strip()
         
         # 处理CREATE TABLE语句
         if lower_statement.startswith('create table'):
@@ -835,7 +835,24 @@ class DataMigrationManager:
         converted = re.sub(r'\s+engine\s*=\s*\w+', '', create_sql, flags=re.IGNORECASE)
         converted = re.sub(r'\s+auto_increment\s*=\s*\d+', '', converted, flags=re.IGNORECASE)
         converted = re.sub(r'\s+auto_increment', '', converted, flags=re.IGNORECASE)
+        # 移除COMMENT语法（包括 comment='...' 和 comment '...' 两种格式）
         converted = re.sub(r'\s+comment\s*=\s*\'[^\']*\'', '', converted, flags=re.IGNORECASE)
+        converted = re.sub(r'\s+comment\s+\'[^\']*\'', '', converted, flags=re.IGNORECASE)
+        converted = re.sub(r'\s+charset\s*=\s*\w+', '', converted, flags=re.IGNORECASE)
+        converted = re.sub(r'\s+collate\s*=\s*\w+', '', converted, flags=re.IGNORECASE)
+        
+        # 移除KEY语法（MySQL中的索引定义）
+        # 匹配模式：key 索引名 (字段名)
+        converted = re.sub(r'\s+key\s+\w+\s*\([^)]+\)', '', converted, flags=re.IGNORECASE)
+        # 匹配模式：key `索引名` (`字段名`)
+        converted = re.sub(r'\s+key\s+`[^`]+`\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
+        # 匹配模式：key '索引名' ('字段名')
+        converted = re.sub(r'\s+key\s+\'[^\']+\'\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
+        # 匹配模式：key "索引名" ("字段名")
+        converted = re.sub(r'\s+key\s+\"[^\"]+\"\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
+        
+        # 修复：移除primary key行末尾的逗号
+        converted = re.sub(r'primary key\s*\([^)]+\),', lambda m: m.group(0).rstrip(','), converted, flags=re.IGNORECASE)
         
         # 转换数据类型
         converted = self._convert_data_types(converted)
@@ -843,6 +860,43 @@ class DataMigrationManager:
         # 移除多余的逗号和空格
         converted = re.sub(r',\s*\)', ')', converted)
         converted = re.sub(r'\s+', ' ', converted).strip()
+        
+        # 确保没有ENGINE关键字
+        if 'ENGINE' in converted.upper():
+            # 使用更精确的正则表达式移除ENGINE相关内容
+            converted = re.sub(r'\s*ENGINE\s*=\s*[^\s,)]+', '', converted, flags=re.IGNORECASE)
+            converted = re.sub(r'\s*ENGINE\s+[^\s,)]+', '', converted, flags=re.IGNORECASE)
+            converted = re.sub(r',\s*$', '', converted)  # 移除末尾可能的逗号
+            converted = converted.strip()
+        
+        # 最终检查：如果仍有ENGINE关键字，使用更激进的方法
+        if 'ENGINE' in converted.upper():
+            # 分割语句并重新组合，排除ENGINE部分
+            parts = re.split(r'\s+ENGINE\s*[^)]*', converted, flags=re.IGNORECASE)
+            converted = parts[0].strip()
+            if converted.endswith(','):
+                converted = converted[:-1].strip()
+        
+        # 最后的检查：确保ENGINE关键字完全被移除
+        if 'ENGINE' in converted.upper():
+            # 使用最激进的方法：找到右括号的位置，截取到右括号
+            closing_paren_pos = converted.rfind(')')
+            if closing_paren_pos != -1:
+                # 检查右括号前是否有ENGINE关键字
+                before_paren = converted[:closing_paren_pos]
+                if 'ENGINE' in before_paren.upper():
+                    # 找到最后一个非ENGINE的部分
+                    engine_pos = before_paren.upper().find('ENGINE')
+                    # 向前查找逗号或空格，确定ENGINE的开始位置
+                    start_pos = engine_pos
+                    while start_pos > 0 and before_paren[start_pos-1] not in [',', ' ']:
+                        start_pos -= 1
+                    # 移除ENGINE部分
+                    converted = before_paren[:start_pos].strip() + converted[closing_paren_pos:]
+        
+        # 最终处理：确保右括号前没有多余的逗号
+        if converted.endswith(',)'):
+            converted = converted[:-2] + ')'
         
         return converted
     
@@ -853,6 +907,11 @@ class DataMigrationManager:
         
         # 转换sysdate()函数为datetime('now')
         converted = re.sub(r'\bsysdate\(\)', "datetime('now')", converted, flags=re.IGNORECASE)
+        converted = re.sub(r'\bnow\(\)', "datetime('now')", converted, flags=re.IGNORECASE)
+        
+        # 处理TRUE/FALSE关键字
+        converted = re.sub(r'\bTRUE\b', '1', converted, flags=re.IGNORECASE)
+        converted = re.sub(r'\bFALSE\b', '0', converted, flags=re.IGNORECASE)
         
         return converted
     
@@ -942,7 +1001,19 @@ class DataMigrationManager:
             converted = re.sub(r'\s+AUTO_INCREMENT\s*=\s*\d+', '', converted, flags=re.IGNORECASE)
             converted = re.sub(r'\s+CHARACTER SET\s*=\s*\w+', '', converted, flags=re.IGNORECASE)
             converted = re.sub(r'\s+COLLATE\s*=\s*\w+', '', converted, flags=re.IGNORECASE)
+            # 移除COMMENT语法（包括 comment='...' 和 comment '...' 两种格式）
             converted = re.sub(r'\s+COMMENT\s*=\s*\'[^\']*\'', '', converted, flags=re.IGNORECASE)
+            converted = re.sub(r'\s+COMMENT\s+\'[^\']*\'', '', converted, flags=re.IGNORECASE)
+            
+            # 移除KEY语法（MySQL中的索引定义）
+            # 匹配模式：key 索引名 (字段名)
+            converted = re.sub(r'\s+KEY\s+\w+\s*\([^)]+\)', '', converted, flags=re.IGNORECASE)
+            # 匹配模式：key `索引名` (`字段名`)
+            converted = re.sub(r'\s+KEY\s+`[^`]+`\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
+            # 匹配模式：key '索引名' ('字段名')
+            converted = re.sub(r'\s+KEY\s+\'[^\']+\'\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
+            # 匹配模式：key "索引名" ("字段名")
+            converted = re.sub(r'\s+KEY\s+\"[^\"]+\"\s*\(`[^)]*`\)', '', converted, flags=re.IGNORECASE)
             
             # 处理AUTO_INCREMENT关键字
             converted = re.sub(r'\bAUTO_INCREMENT\b', '', converted, flags=re.IGNORECASE)
@@ -954,6 +1025,14 @@ class DataMigrationManager:
             converted = re.sub(r'\bZEROFILL\b', '', converted, flags=re.IGNORECASE)
             
             # 移除多余的逗号和空格
+            converted = re.sub(r',\s*\)', ')', converted)
+            converted = re.sub(r'\s+', ' ', converted).strip()
+            
+            # 确保完全移除ENGINE关键字（包括可能的变体）
+            converted = re.sub(r'\s*ENGINE\s*[^);]*', '', converted, flags=re.IGNORECASE)
+            converted = re.sub(r'\)\s*ENGINE\s*[^);]', ')', converted, flags=re.IGNORECASE)
+            
+            # 再次清理多余的逗号和空格
             converted = re.sub(r',\s*\)', ')', converted)
             converted = re.sub(r'\s+', ' ', converted).strip()
             
@@ -1050,8 +1129,37 @@ class DataMigrationManager:
                         placeholders = ', '.join(['?' for _ in converted_columns])
                         single_row_sql = f"INSERT INTO {table_name} ({', '.join(converted_columns)}) VALUES ({placeholders})"
                         
+                        # 确保converted_row是一个元组
+                        if isinstance(converted_row, list):
+                            converted_row = tuple(converted_row)
+                        
                         # 执行单行插入
-                        await conn.execute(text(single_row_sql), tuple(converted_row))
+                        try:
+                            # 直接构建完整的SQL语句，避免参数传递问题
+                            if len(converted_columns) == 1:
+                                # 单列情况
+                                formatted_sql = single_row_sql.replace('?', repr(converted_row[0]))
+                            else:
+                                # 多列情况
+                                formatted_values = []
+                                for val in converted_row:
+                                    if val is None:
+                                        formatted_values.append('NULL')
+                                    elif isinstance(val, str):
+                                        formatted_values.append(repr(val))
+                                    elif isinstance(val, (int, float)):
+                                        formatted_values.append(str(val))
+                                    else:
+                                        formatted_values.append(repr(str(val)))
+                                
+                                formatted_sql = single_row_sql
+                                for placeholder, formatted_val in zip(['?' for _ in converted_row], formatted_values):
+                                    formatted_sql = formatted_sql.replace('?', formatted_val, 1)
+                            
+                            await conn.execute(text(formatted_sql))
+                        except Exception as e:
+                            logger.error(f"单行插入失败: {str(e)}, SQL: {formatted_sql if 'formatted_sql' in locals() else single_row_sql}")
+                            raise
                 
                 logger.info(f"批量插入 {len(batch_values)} 条数据到表 {table_name}")
                 
@@ -1100,58 +1208,54 @@ class DataMigrationManager:
             
             values_str = values_match.group(1)
             
-            # 解析值列表
-            values_list = []
-            current_value = []
-            in_string = False
-            string_char = None
-            escape_next = False
-            
-            for char in values_str:
-                if escape_next:
-                    current_value.append(char)
-                    escape_next = False
-                elif char == '\\':
-                    escape_next = True
-                    current_value.append(char)
-                elif char in ('"', "'") and not in_string:
-                    in_string = True
-                    string_char = char
-                    current_value.append(char)
-                elif char == string_char and in_string:
-                    in_string = False
-                    string_char = None
-                    current_value.append(char)
-                elif char == ',' and not in_string:
-                    values_list.append(''.join(current_value).strip())
-                    current_value = []
-                else:
-                    current_value.append(char)
-            
-            # 添加最后一个值
-            if current_value:
-                values_list.append(''.join(current_value).strip())
-            
             # 处理多个VALUES语句的情况
             if '),(' in values_str:
-                # 重新解析为多行
+                # 多行插入的情况
                 values_list = []
-                values_section = values_str.strip()
+                # 使用正则表达式分割多行
+                rows = re.findall(r'\(([^)]*(?:\([^)]*\)[^)]*)*)\)', values_str)
                 
-                # 移除外层括号
-                if values_section.startswith('(') and values_section.endswith(')'):
-                    values_section = values_section[1:-1]
-                
-                # 分割多行
-                rows = []
-                current_row = []
-                paren_count = 0
+                for row in rows:
+                    row_values = []
+                    current_value = []
+                    in_string = False
+                    string_char = None
+                    escape_next = False
+                    
+                    for char in row:
+                        if escape_next:
+                            current_value.append(char)
+                            escape_next = False
+                        elif char == '\\':
+                            escape_next = True
+                            current_value.append(char)
+                        elif char in ('"', "'") and not in_string:
+                            in_string = True
+                            string_char = char
+                            current_value.append(char)
+                        elif char == string_char and in_string:
+                            in_string = False
+                            string_char = None
+                            current_value.append(char)
+                        elif char == ',' and not in_string:
+                            row_values.append(''.join(current_value))
+                            current_value = []
+                        else:
+                            current_value.append(char)
+                    
+                    if current_value:
+                        row_values.append(''.join(current_value))
+                    
+                    values_list.append(row_values)
+            else:
+                # 单行插入的情况
+                values_list = []
+                current_value = []
                 in_string = False
                 string_char = None
                 escape_next = False
-                current_value = []
                 
-                for char in values_section:
+                for char in values_str:
                     if escape_next:
                         current_value.append(char)
                         escape_next = False
@@ -1166,58 +1270,17 @@ class DataMigrationManager:
                         in_string = False
                         string_char = None
                         current_value.append(char)
-                    elif char == '(' and not in_string:
-                        paren_count += 1
-                        current_value.append(char)
-                    elif char == ')' and not in_string:
-                        paren_count -= 1
-                        current_value.append(char)
-                        if paren_count == 0:
-                            rows.append(''.join(current_value))
-                            current_value = []
-                    elif char == ',' and not in_string and paren_count == 0:
-                        rows.append(''.join(current_value))
+                    elif char == ',' and not in_string:
+                        values_list.append(''.join(current_value).strip())
                         current_value = []
                     else:
                         current_value.append(char)
                 
                 if current_value:
-                    rows.append(''.join(current_value))
+                    values_list.append(''.join(current_value).strip())
                 
-                # 解析每行的值
-                values_list = []
-                for row in rows:
-                    row_values = []
-                    current_row_value = []
-                    row_in_string = False
-                    row_string_char = None
-                    row_escape_next = False
-                    
-                    for char in row.strip('() '):
-                        if row_escape_next:
-                            current_row_value.append(char)
-                            row_escape_next = False
-                        elif char == '\\':
-                            row_escape_next = True
-                            current_row_value.append(char)
-                        elif char in ('"', "'") and not row_in_string:
-                            row_in_string = True
-                            row_string_char = char
-                            current_row_value.append(char)
-                        elif char == row_string_char and row_in_string:
-                            row_in_string = False
-                            row_string_char = None
-                            current_row_value.append(char)
-                        elif char == ',' and not row_in_string:
-                            row_values.append(''.join(current_row_value).strip())
-                            current_row_value = []
-                        else:
-                            current_row_value.append(char)
-                    
-                    if current_row_value:
-                        row_values.append(''.join(current_row_value).strip())
-                    
-                    values_list.append(row_values)
+                # 将单行转换为多行格式
+                values_list = [values_list]
             
             return table_name, columns, values_list
             

@@ -14,7 +14,9 @@ from datetime import datetime, timedelta
 from sqlalchemy.engine import create_engine
 from sqlalchemy.orm import sessionmaker
 from typing import Union
-from config.database import AsyncSessionLocal, quote_plus
+from config.database_abstraction_layer import AsyncSessionLocal
+from config.env import DataBaseConfig
+from urllib.parse import quote_plus
 from config.env import DataBaseConfig, RedisConfig
 from module_admin.dao.job_dao import JobDao
 from module_admin.entity.vo.job_vo import JobLogModel, JobModel
@@ -82,23 +84,38 @@ class MyCronTrigger(CronTrigger):
                     diff += 1
 
 
-SQLALCHEMY_DATABASE_URL = (
-    f'mysql+pymysql://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
-    f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
-)
-if DataBaseConfig.db_type == 'postgresql':
+# 根据数据库类型动态配置数据库连接URL
+if DataBaseConfig.db_type == 'mysql':
+    SQLALCHEMY_DATABASE_URL = (
+        f'mysql+pymysql://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
+        f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
+    )
+elif DataBaseConfig.db_type == 'postgresql':
     SQLALCHEMY_DATABASE_URL = (
         f'postgresql+psycopg2://{DataBaseConfig.db_username}:{quote_plus(DataBaseConfig.db_password)}@'
         f'{DataBaseConfig.db_host}:{DataBaseConfig.db_port}/{DataBaseConfig.db_database}'
     )
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    echo=DataBaseConfig.db_echo,
-    max_overflow=DataBaseConfig.db_max_overflow,
-    pool_size=DataBaseConfig.db_pool_size,
-    pool_recycle=DataBaseConfig.db_pool_recycle,
-    pool_timeout=DataBaseConfig.db_pool_timeout,
-)
+elif DataBaseConfig.db_type == 'sqlite':
+    SQLALCHEMY_DATABASE_URL = f'sqlite:///{DataBaseConfig.db_path}'
+else:
+    raise ValueError(f'不支持的数据库类型: {DataBaseConfig.db_type}')
+# 根据数据库类型配置不同的连接参数
+if DataBaseConfig.db_type == 'sqlite':
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        echo=DataBaseConfig.db_echo,
+        connect_args={'check_same_thread': False}  # SQLite 特定配置
+    )
+else:
+    # MySQL/PostgreSQL 使用连接池配置
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        echo=DataBaseConfig.db_echo,
+        max_overflow=DataBaseConfig.db_max_overflow,
+        pool_size=DataBaseConfig.db_pool_size,
+        pool_recycle=DataBaseConfig.db_pool_recycle,
+        pool_timeout=DataBaseConfig.db_pool_timeout,
+    )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 job_stores = {
     'default': MemoryJobStore(),
@@ -132,14 +149,24 @@ class SchedulerUtil:
         :return:
         """
         logger.info('🔎 开始启动定时任务...')
-        scheduler.start()
-        async with AsyncSessionLocal() as session:
-            job_list = await JobDao.get_job_list_for_scheduler(session)
-            for item in job_list:
-                cls.remove_scheduler_job(job_id=str(item.job_id))
-                cls.add_scheduler_job(item)
-        scheduler.add_listener(cls.scheduler_event_listener, EVENT_ALL)
-        logger.info('✅️ 系统初始定时任务加载成功')
+        try:
+            scheduler.start()
+            async with AsyncSessionLocal() as session:
+                try:
+                    job_list = await JobDao.get_job_list_for_scheduler(session)
+                    for item in job_list:
+                        try:
+                            cls.remove_scheduler_job(job_id=str(item.job_id))
+                            cls.add_scheduler_job(item)
+                        except Exception as e:
+                            logger.warning(f'⚠️️ 添加任务 {item.job_name} 失败: {e}')
+                            continue
+                except Exception as e:
+                    logger.warning(f'⚠️️ 获取任务列表失败: {e}')
+            scheduler.add_listener(SchedulerUtil.scheduler_event_listener, EVENT_ALL)
+            logger.info('✅️ 系统初始定时任务加载成功')
+        except Exception as e:
+            logger.warning(f'⚠️️ 定时任务初始化失败: {e}')
 
     @classmethod
     async def close_system_scheduler(cls):
@@ -148,8 +175,14 @@ class SchedulerUtil:
 
         :return:
         """
-        scheduler.shutdown()
-        logger.info('✅️ 关闭定时任务成功')
+        try:
+            if scheduler.running:
+                scheduler.shutdown()
+                logger.info('✅️ 关闭定时任务成功')
+            else:
+                logger.info('⚠️️ 定时任务未运行，无需关闭')
+        except Exception as e:
+            logger.warning(f'⚠️️ 关闭定时任务失败: {e}')
 
     @classmethod
     def get_scheduler_job(cls, job_id: Union[str, int]):
@@ -171,10 +204,22 @@ class SchedulerUtil:
         :param job_info: 任务对象信息
         :return:
         """
-        job_func = eval(job_info.invoke_target)
-        job_executor = job_info.job_executor
-        if iscoroutinefunction(job_func):
-            job_executor = 'default'
+        try:
+            if not job_info.invoke_target:
+                logger.warning(f'⚠️️ 任务 {job_info.job_name} 的调用目标为空，跳过添加')
+                return
+            
+            job_func = eval(job_info.invoke_target)
+            if job_func is None:
+                logger.warning(f'⚠️️ 任务 {job_info.job_name} 的调用目标无法解析，跳过添加')
+                return
+                
+            job_executor = job_info.job_executor
+            if iscoroutinefunction(job_func):
+                job_executor = 'default'
+        except Exception as e:
+            logger.warning(f'⚠️️ 解析任务 {job_info.job_name} 的调用目标失败: {e}')
+            return
         scheduler.add_job(
             func=eval(job_info.invoke_target),
             trigger=MyCronTrigger.from_crontab(job_info.cron_expression),
@@ -197,10 +242,22 @@ class SchedulerUtil:
         :param job_info: 任务对象信息
         :return:
         """
-        job_func = eval(job_info.invoke_target)
-        job_executor = job_info.job_executor
-        if iscoroutinefunction(job_func):
-            job_executor = 'default'
+        try:
+            if not job_info.invoke_target:
+                logger.warning(f'⚠️️ 任务 {job_info.job_name} 的调用目标为空，跳过执行')
+                return
+            
+            job_func = eval(job_info.invoke_target)
+            if job_func is None:
+                logger.warning(f'⚠️️ 任务 {job_info.job_name} 的调用目标无法解析，跳过执行')
+                return
+                
+            job_executor = job_info.job_executor
+            if iscoroutinefunction(job_func):
+                job_executor = 'default'
+        except Exception as e:
+            logger.warning(f'⚠️️ 解析任务 {job_info.job_name} 的调用目标失败: {e}')
+            return
         job_trigger = DateTrigger()
         if job_info.status == '0':
             job_trigger = OrTrigger(triggers=[DateTrigger(), MyCronTrigger.from_crontab(job_info.cron_expression)])
@@ -254,9 +311,9 @@ class SchedulerUtil:
                 # 获取调用目标字符串
                 invoke_target = query_job_info.get('func')
                 # 获取调用函数位置参数
-                job_args = ','.join(query_job_info.get('args'))
+                job_args = ','.join(query_job_info.get('args') or [])
                 # 获取调用函数关键字参数
-                job_kwargs = json.dumps(query_job_info.get('kwargs'))
+                job_kwargs = json.dumps(query_job_info.get('kwargs') or {})
                 # 获取任务触发器
                 job_trigger = str(query_job_info.get('trigger'))
                 # 构造日志消息
@@ -274,6 +331,17 @@ class SchedulerUtil:
                     exceptionInfo=exception_info,
                     createTime=datetime.now(),
                 )
-                session = SessionLocal()
-                JobLogService.add_job_log_services(session, job_log)
-                session.close()
+                try:
+                    # 创建新的事件循环来运行异步代码
+                    import asyncio
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    try:
+                        async def save_log():
+                            async with AsyncSessionLocal() as session:
+                                await JobLogService.add_job_log_services(session, job_log)
+                        loop.run_until_complete(save_log())
+                    finally:
+                        loop.close()
+                except Exception as e:
+                    logger.warning(f'⚠️️ 记录任务日志失败: {e}')

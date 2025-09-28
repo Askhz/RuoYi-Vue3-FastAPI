@@ -120,13 +120,10 @@ cd RuoYi-Vue3-FastAPI
 cd ruoyi-fastapi-frontend
 
 # 安装依赖
-npm install 或 yarn --registry=https://registry.npmmirror.com
-
-# 建议不要直接使用 cnpm 安装依赖，会有各种诡异的 bug。可以通过如下操作解决 npm 下载速度慢的问题
 npm install --registry=https://registry.npmmirror.com
 
 # 启动服务
-npm run dev 或 yarn dev
+npm run dev
 ```
 
 #### 后端
@@ -134,20 +131,14 @@ npm run dev 或 yarn dev
 # 进入后端目录
 cd ruoyi-fastapi-backend
 
-# 如果使用的是MySQL数据库，请执行以下命令安装项目依赖环境
-pip3 install -r requirements.txt
-# 如果使用的是PostgreSQL数据库，请执行以下命令安装项目依赖环境
-pip3 install -r requirements-pg.txt
+# 安装依赖
+pip install -r requirements.txt
 
-# 配置环境
-在.env.dev文件中配置开发环境的数据库和redis
-
-# 运行sql文件
-1.新建数据库ruoyi-fastapi(默认，可修改)
-2.如果使用的是MySQL数据库，使用命令或数据库连接工具运行sql文件夹下的ruoyi-fastapi.sql；如果使用的是PostgreSQL数据库，使用命令或数据库连接工具运行sql文件夹下的ruoyi-fastapi-pg.sql
+# 启动redis
+cd ruoyi-fastapi-backend/libs/redis; ./redis-server.exe
 
 # 运行后端
-python3 app.py --env=dev
+python app.py
 ```
 
 #### 访问
